@@ -50,7 +50,7 @@ Launch arguments: `pilot:=false` (drive it yourself with
 ## LIMO
 
 ```bash
-ros2 launch limo_estimation limo.launch.py
+ros2 launch limo_estimation wall_ekf.launch.py
 ```
 
-The LIMO bringup must provide wheel odometry, LiDAR scans and TF: see [src/limo_estimation/README.md](src/limo_estimation/README.md).
+EKF with wheel odometry and a side wall seen by the LiDAR. The LIMO bringup must provide `/odom` and `/scan`: see [src/limo_estimation/README.md](src/limo_estimation/README.md).

@@ -75,21 +75,3 @@ def odometry_message(stamp, child_frame, x, P, velocity, velocity_cov):
     msg.twist.twist.angular.z = float(velocity[1])
     msg.twist.covariance = covariance_6x6(velocity_cov, TWIST_2D)
     return msg
-
-
-def quaternion_from_matrix(R):
-    """Unit quaternion (x, y, z, w) of a 3x3 rotation matrix (used by the LIMO ArUco node)."""
-    trace = R[0, 0] + R[1, 1] + R[2, 2]
-    if trace > 0:
-        s = 2 * math.sqrt(trace + 1)
-        return ((R[2, 1] - R[1, 2]) / s, (R[0, 2] - R[2, 0]) / s, (R[1, 0] - R[0, 1]) / s, s / 4)
-    # Otherwise start from the largest diagonal element (numerically stable).
-    i = int(np.argmax([R[0, 0], R[1, 1], R[2, 2]]))
-    j, k = (i + 1) % 3, (i + 2) % 3
-    s = 2 * math.sqrt(1 + R[i, i] - R[j, j] - R[k, k])
-    q = [0.0, 0.0, 0.0, 0.0]
-    q[i] = s / 4
-    q[j] = (R[j, i] + R[i, j]) / s
-    q[k] = (R[k, i] + R[i, k]) / s
-    q[3] = (R[k, j] - R[j, k]) / s
-    return tuple(q)

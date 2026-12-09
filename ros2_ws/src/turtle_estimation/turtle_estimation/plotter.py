@@ -5,15 +5,9 @@ from rclpy.node import Node
 from turtlesim.msg import Pose
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from nav_msgs.msg import Odometry
+from estimation_core.plot_style import STYLE
 from estimation_core.spin import spin_node
 
-# Style of each series (shared with the tracer): colour, line, marker, drawing order.
-STYLE = {
-    'reference': dict(color='#257de0', linestyle='-', linewidth=2.0, zorder=4),
-    'measured': dict(color='#f47230', linestyle='none', marker='o', markersize=3.5, zorder=2),
-    'odometry': dict(color='#f2a600', linestyle='--', linewidth=2.0, zorder=3),
-    'estimate': dict(color='#00b894', linestyle='-', linewidth=2.0, zorder=3),
-}
 # Legend text of each series (ESTIMATOR is replaced by KF or EKF).
 LABELS = {
     'reference': 'reference (true pose)',

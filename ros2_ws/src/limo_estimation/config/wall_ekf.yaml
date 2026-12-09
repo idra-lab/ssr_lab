@@ -1,0 +1,28 @@
+# Parameters of wall_ekf.launch.py: each top-level key is a node name. Units: m, rad, s.
+
+limo_sensors:
+  ros__parameters:
+    scan_mirrored: false      # true if the LiDAR scan is clockwise (mirrored)
+    max_range: 3.0            # [m] LiDAR points farther than this are ignored
+    min_points: 20            # minimum LiDAR points for a wall fit
+    lidar_distance_std: 0.02  # [m] noise std of the LiDAR wall distance
+    lidar_angle_std: 0.02     # [rad] noise std of the LiDAR wall angle
+    speed_std: 0.05           # [m/s] noise std of the odometry speed
+    yaw_rate_std: 0.05        # [rad/s] noise std of the odometry yaw rate
+
+# The shared EKF node of estimation_core (same as turtlesim).
+ekf:
+  ros__parameters:
+    sensors: both             # both | gps | encoders ("gps" = the LiDAR here)
+    process_std: 0.01         # additive noise on the state
+    gate_threshold: 0.0       # outlier gate (chi-square), 0 = off
+
+straight_line:
+  ros__parameters:
+    amplitude: 0.3            # [m] the robot moves +-amplitude around the start
+    period: 10.0              # [s] one back-and-forth cycle (max speed = amplitude * 2 pi / period)
+    cycles: 3                 # cycles before stopping
+
+wall_plotter:
+  ros__parameters:
+    plot_file: ""             # e.g. /tmp/limo: also save the plot as PNG
