@@ -16,18 +16,16 @@ sensors:
 
 kf:
   ros__parameters:
-    sensors: encoders     # both | gps | encoders
+    sensors: both         # both | gps | encoders
     process_std: 2.0      # [units/s^2] random acceleration std (used with gps only)
     heading: 0.0          # [rad] direction of the straight line (used with encoders)
     encoder_process_std: 0.02  # position noise (used with encoders)
-    gate_threshold: 0.0   # GPS outlier gate, chi-square (13.8 = 99.9 % for 2 dof); 0 = off
 
 ekf:
   ros__parameters:
     sensors: both         # both | gps | encoders
     process_std: 0.02     # additive noise on the state
     unknown_input_std: [1.0, 1.0]  # std of (v, omega) when the encoders are not used
-    gate_threshold: 0.0   # GPS outlier gate (16.3 = 99.9 % for 3 dof); 0 = off
 
 figure_eight:
   ros__parameters:

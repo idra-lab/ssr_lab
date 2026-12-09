@@ -15,7 +15,6 @@ ekf:
   ros__parameters:
     sensors: both             # both | gps | encoders ("gps" = the LiDAR here)
     process_std: 0.01         # additive noise on the state
-    gate_threshold: 0.0       # outlier gate (chi-square), 0 = off
 
 straight_line:
   ros__parameters:

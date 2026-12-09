@@ -47,13 +47,16 @@ class Tracer(Node):
 
 
 def make_window(estimator):
-    """Create the figure; returns it with one line per series."""
+    """Create the figure with one line per series and a current-position marker."""
     fig, ax = plt.subplots(num=f'{estimator.upper()}: live trajectory', figsize=(7, 7),
                            constrained_layout=True)
     lines = {}
     for name in ['reference', 'measured', 'odometry', 'estimate']:
         label = LABELS[name].replace('ESTIMATOR', estimator.upper())
         lines[name], = ax.plot([], [], label=label, **STYLE[name])
+    current_pose, = ax.plot([], [], linestyle='none', marker='o', markersize=9,
+                            color=lines['reference'].get_color(), markeredgecolor='white',
+                            markeredgewidth=1.5, zorder=10)
     ax.set_xlim(0, WORLD)
     ax.set_ylim(0, WORLD)
     ax.set_aspect('equal')
@@ -61,14 +64,14 @@ def make_window(estimator):
     ax.set_xlabel('x [units]')
     ax.set_ylabel('y [units]')
     ax.legend(loc='upper center', bbox_to_anchor=(0.5, -0.08), ncol=2, fontsize=9)
-    return fig, lines
+    return fig, lines, current_pose
 
 
 # Entry point: `ros2 run turtle_estimation tracer`.
 def main(args=None):
     rclpy.init(args=args)
     node = Tracer()
-    fig, lines = make_window(node.estimator)
+    fig, lines, current_pose = make_window(node.estimator)
     plt.show(block=False)
     try:
         # Loop until Ctrl+C or until the window is closed.
@@ -85,6 +88,7 @@ def main(args=None):
                     xs = xs[-SHOWN_FIXES:]
                     ys = ys[-SHOWN_FIXES:]
                 lines[name].set_data(xs, ys)
+            current_pose.set_data(node.xs['reference'][-1:], node.ys['reference'][-1:])
             # Redraw the window and process its events (resize, close...).
             fig.canvas.draw_idle()
             fig.canvas.flush_events()

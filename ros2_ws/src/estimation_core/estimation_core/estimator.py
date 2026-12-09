@@ -28,9 +28,6 @@ class Estimator(Node):
         # EKF without encoders: std of the unknown (v, omega).
         unknown_std = self.declare_parameter('unknown_input_std', [1.0, 1.0]).value
         self.unknown_input_cov = np.diag(np.square(unknown_std))
-        # Outlier gate on the GPS (chi-square value, 0 = off).
-        gate = self.declare_parameter('gate_threshold', 0.0).value
-        self.gate = gate if gate > 0 else None
         self.get_logger().info(f'{mode.upper()} using: {sensors}')
         # The filter is created from the start pose (first /sensors/odometry message).
         self.filter = None
@@ -86,8 +83,7 @@ class Estimator(Node):
         # The sensors node publishes the velocity first, with the same time stamp:
         # the prediction has already reached the time of this measurement.
         z, R = pose_2d(msg.pose)
-        if not self.filter.update(z, R, self.gate):
-            self.get_logger().warning('GPS reading rejected by the gate', throttle_duration_sec=2.0)
+        self.filter.update(z, R)
         self.publish(msg.header.stamp)
 
     def publish(self, stamp):
