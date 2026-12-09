@@ -1,0 +1,40 @@
+# Node parameters: each top-level key is a node name.
+# Units: turtlesim units (window ~11 x 11), radians, seconds.
+
+sensors:
+  ros__parameters:
+    seed: 7               # random seed: same noise every run
+    sim_dt: 0.016         # [s] turtlesim time step
+    # GPS + compass
+    pose_rate: 5.0        # [Hz]
+    position_std: 0.15    # noise std on x, y
+    heading_std: 0.08     # [rad] noise std on the heading
+    # Wheel encoders
+    wheel_radius: 0.1
+    wheel_base: 0.5       # distance between the wheels
+    wheel_speed_std: 1.0  # [rad/s] noise std on each wheel speed
+
+kf:
+  ros__parameters:
+    sensors: encoders     # both | gps | encoders
+    process_std: 2.0      # [units/s^2] random acceleration std (used with gps only)
+    heading: 0.0          # [rad] direction of the straight line (used with encoders)
+    encoder_process_std: 0.02  # position noise (used with encoders)
+    gate_threshold: 0.0   # GPS outlier gate, chi-square (13.8 = 99.9 % for 2 dof); 0 = off
+
+ekf:
+  ros__parameters:
+    sensors: both         # both | gps | encoders
+    process_std: 0.02     # additive noise on the state
+    unknown_input_std: [1.0, 1.0]  # std of (v, omega) when the encoders are not used
+    gate_threshold: 0.0   # GPS outlier gate (16.3 = 99.9 % for 3 dof); 0 = off
+
+figure_eight:
+  ros__parameters:
+    linear_speed: 1.0     # [units/s]
+    angular_speed: 0.6    # [rad/s]; circle radius = linear_speed / angular_speed
+
+straight_line:
+  ros__parameters:
+    amplitude: 4.0        # [units] the turtle moves +-amplitude around the start
+    period: 20.0          # [s] one back-and-forth cycle

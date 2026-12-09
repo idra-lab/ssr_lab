@@ -1,0 +1,25 @@
+# Topics shared by the wall filter and the RViz trajectory node.
+/**:
+  ros__parameters:
+    odom_topic: /odom
+    output_topic: /odom_corrected
+
+lidar_wall_odometry:
+  ros__parameters:
+    scan_topic: /scan
+    marker_topic: /lidar_wall_marker
+    fit_threshold: 0.03      # m
+    min_inliers: 20
+    min_wall_length: 0.5     # m
+    distance_gate: 0.30      # m
+    yaw_gate: 0.20           # rad
+    max_sync_gap: 0.25       # s
+    odom_xy_noise: 0.05      # m/sqrt(s)
+    odom_yaw_noise: 0.10     # rad/sqrt(s)
+    lidar_distance_std: 0.04  # m
+    lidar_yaw_std: 0.04       # rad
+
+paths:
+  ros__parameters:
+    max_poses: 3000
+    min_step: 0.01           # m

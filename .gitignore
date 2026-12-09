@@ -5,7 +5,9 @@
 _site/
 _freeze/
 notebooks/
-ros2_ws/
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
 # Cache dei notebook e di Python
 .ipynb_checkpoints/
 __pycache__/
