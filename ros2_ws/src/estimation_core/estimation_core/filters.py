@@ -173,12 +173,16 @@ class UnicycleEKF:
         Q = np.eye(3) * self.process_std**2 * dt
         self.P = F @ self.P @ F.T + G @ velocity_cov @ G.T + Q
 
-    def update(self, measurement, covariance):
-        # The GPS measures the whole state: H = identity. Index 2 is an angle.
-        # H = [ 1  0  0 ]
-        #     [ 0  1  0 ]
-        #     [ 0  0  1 ]
-        self.x, self.P = correct(
-            self.x, self.P, measurement, np.eye(3), covariance, angle_index=2
-        )
+    def update(self, measurement, covariance, *, lateral_only=False):
+        if lateral_only:
+            # A side wall directly measures y and heading. Heading is now index 1.
+            H = np.eye(3)[1:, :]
+            self.x, self.P = correct(
+                self.x, self.P, measurement[1:], H, covariance[1:, 1:], angle_index=1
+            )
+        else:
+            # The simulated pose measures the whole state. Heading is index 2.
+            self.x, self.P = correct(
+                self.x, self.P, measurement, np.eye(3), covariance, angle_index=2
+            )
         self.x[2] = wrap(self.x[2])

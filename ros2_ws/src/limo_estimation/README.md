@@ -27,8 +27,8 @@ The LIMO drives open loop back and forth, parallel to a wall
 - **Model**: state `[x, y, θ]` in the wall frame (x along the wall, origin at the
   start), input `(v, ω)` from the wheel odometry twist (`/sensors/velocity`).
 - **Measurement** (`/sensors/pose`): a line fitted to the LiDAR points on the wall
-  side gives the distance from the wall and its angle, i.e. `y` and `θ`. `x` is
-  sent with variance 10⁶ (ROS for "unknown"), so the update corrects only `y` and `θ`.
+  side gives the distance from the wall and its angle, i.e. `y` and `θ`. The update
+  uses those two measurements. Correlations in the state covariance can also change `x`.
 - **Observability**: nothing measures `x`, so σx grows forever while σy and σθ
   stay bounded. The plot shows only `y` and `θ`.
 - **Reference**: there is no ground truth. In the plots, `y` and `θ` measured by

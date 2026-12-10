@@ -22,6 +22,7 @@ class Estimator(Node):
         sensors = self.declare_parameter('sensors', 'both').value
         self.use_gps = sensors in ('both', 'gps')
         self.use_encoders = sensors in ('both', 'encoders')
+        self.lateral_only = self.declare_parameter('lateral_only', False).value
         # KF with encoders: direction of the straight line [rad] and position noise.
         self.heading = self.declare_parameter('heading', 0.0).value
         self.encoder_process_std = self.declare_parameter('encoder_process_std', 0.02).value
@@ -54,6 +55,7 @@ class Estimator(Node):
             self.filter = UnicycleEKF(z, self.process_std)
             self.filter.P = cov
         self.last_time = stamp_seconds(msg.header.stamp)
+        self.frame_id = msg.header.frame_id
         self.destroy_subscription(self.init_sub)
         self.publish(msg.header.stamp)
 
@@ -80,10 +82,11 @@ class Estimator(Node):
         """GPS reading: correction step."""
         if self.filter is None or not self.use_gps:
             return
-        # The sensors node publishes the velocity first, with the same time stamp:
-        # the prediction has already reached the time of this measurement.
         z, R = pose_2d(msg.pose)
-        self.filter.update(z, R)
+        if self.mode == 'ekf':
+            self.filter.update(z, R, lateral_only=self.lateral_only)
+        else:
+            self.filter.update(z, R)
         self.publish(msg.header.stamp)
 
     def publish(self, stamp):
@@ -92,7 +95,7 @@ class Estimator(Node):
         P = self.filter.P
         msg = Odometry()
         msg.header.stamp = stamp
-        msg.header.frame_id = 'world'
+        msg.header.frame_id = self.frame_id
         msg.child_frame_id = f'{self.mode}_base_link'
         msg.pose.pose.position.x = float(x[0])
         msg.pose.pose.position.y = float(x[1])

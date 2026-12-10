@@ -1,0 +1,115 @@
+diff --git a/limo_base/CMakeLists.txt b/limo_base/CMakeLists.txt
+index c23a7ff..5c1a493 100644
+--- a/limo_base/CMakeLists.txt
++++ b/limo_base/CMakeLists.txt
+@@ -5,9 +5,9 @@ project(limo_base)
+ if(NOT CMAKE_C_STANDARD)
+   set(CMAKE_C_STANDARD 99)
+ endif()
+-# Default to C++14
++# Default to C++17
+ if(NOT CMAKE_CXX_STANDARD)
+-  set(CMAKE_CXX_STANDARD 14)
++  set(CMAKE_CXX_STANDARD 17)
+ endif()
+ 
+ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+@@ -23,6 +23,7 @@ find_package(nav_msgs REQUIRED)
+ find_package(sensor_msgs REQUIRED)
+ find_package(tf2 REQUIRED)
+ find_package(tf2_ros REQUIRED)
++find_package(tf2_geometry_msgs REQUIRED)
+ find_package(limo_msgs REQUIRED)
+ 
+ include_directories(
+@@ -44,7 +45,7 @@ add_executable(limo_base
+     src/limo_base_node.cpp
+     src/limo_driver.cpp
+     src/serial_port.cpp)
+-ament_target_dependencies(limo_base rclcpp std_msgs tf2 tf2_ros nav_msgs sensor_msgs limo_msgs)
++ament_target_dependencies(limo_base rclcpp std_msgs tf2 tf2_ros tf2_geometry_msgs nav_msgs sensor_msgs limo_msgs)
+ 
+ install(
+   DIRECTORY include/
+diff --git a/limo_base/include/limo_base/limo_driver.h b/limo_base/include/limo_base/limo_driver.h
+index 8547b2e..0095d31 100644
+--- a/limo_base/include/limo_base/limo_driver.h
++++ b/limo_base/include/limo_base/limo_driver.h
+@@ -42,7 +42,11 @@
+ #include <nav_msgs/msg/odometry.hpp>
+ #include <geometry_msgs/msg/twist.hpp>
+ #include <tf2_ros/transform_broadcaster.h>
++#if __has_include(<tf2_geometry_msgs/tf2_geometry_msgs.hpp>)
++#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
++#else
+ #include <tf2_geometry_msgs/tf2_geometry_msgs.h>
++#endif
+ #include <sensor_msgs/msg/imu.hpp>
+ 
+ #include "std_msgs/msg/string.hpp"
+diff --git a/limo_base/launch/open_ydlidar_launch.py b/limo_base/launch/open_ydlidar_launch.py
+index df22b48..43cc4de 100755
+--- a/limo_base/launch/open_ydlidar_launch.py
++++ b/limo_base/launch/open_ydlidar_launch.py
+@@ -38,16 +38,16 @@ def generate_launch_description():
+     driver_node = LifecycleNode(
+         package='ydlidar_ros2_driver',
+         executable='ydlidar_ros2_driver_node',
+-        node_name='ydlidar_ros2_driver_node',
++        name=node_name,
+         output='screen',
+         emulate_tty=True,
+         parameters=[parameter_file],
+-        node_namespace='/',
++        namespace='/',
+     )
+     tf2_node = Node(
+         package='tf2_ros',
+         executable='static_transform_publisher',
+-        node_name='static_tf_pub_laser',
++        name='static_tf_pub_laser',
+         arguments=[
+             '0', '0', '0.02', '0', '0', '0', '1', 'base_link', 'laser_frame'
+         ],
+diff --git a/limo_base/package.xml b/limo_base/package.xml
+index 2483d74..39c68a3 100644
+--- a/limo_base/package.xml
++++ b/limo_base/package.xml
+@@ -13,6 +13,7 @@
+   <depend>std_msgs</depend>
+   <depend>tf2</depend>
+   <depend>tf2_ros</depend>
++  <depend>tf2_geometry_msgs</depend>
+   <depend>nav_msgs</depend>
+   
+   <exec_depend>limo_msgs</exec_depend>
+diff --git a/limo_base/src/limo_driver.cpp b/limo_base/src/limo_driver.cpp
+index e8e9e05..6b96d3f 100644
+--- a/limo_base/src/limo_driver.cpp
++++ b/limo_base/src/limo_driver.cpp
+@@ -35,19 +35,12 @@ namespace AgileX {
+ 
+ LimoDriver::LimoDriver(std::string node_name):rclcpp::Node(node_name),keep_running_(false){
+ 
+-    std::string port_name="ttyTHS1";    
+-    this->declare_parameter("port_name");   //声明参数
+-    this->declare_parameter("odom_frame");
+-    this->declare_parameter("base_frame");
+-    this->declare_parameter("pub_odom_tf");
+-    this->declare_parameter("use_mcnamu");
+-    this->declare_parameter("control_rate");  
+-
+-    this->get_parameter_or<std::string>("port_name", port_name, "ttyTHS1");//获取参数
+-    this->get_parameter_or<std::string>("odom_frame", odom_frame_, "odom");
+-    this->get_parameter_or<std::string>("base_frame", base_frame_, "base_link");
+-    this->get_parameter_or<bool>("pub_odom_tf", pub_odom_tf_, "false");
+-    this->get_parameter_or<bool>("use_mcnamu", use_mcnamu_, "false");
++    auto port_name = this->declare_parameter<std::string>("port_name", "ttyTHS1");
++    odom_frame_ = this->declare_parameter<std::string>("odom_frame", "odom");
++    base_frame_ = this->declare_parameter<std::string>("base_frame", "base_link");
++    pub_odom_tf_ = this->declare_parameter<bool>("pub_odom_tf", true);
++    use_mcnamu_ = this->declare_parameter<bool>("use_mcnamu", false);
++    this->declare_parameter<int>("control_rate", 50);
+ 
+     std::cout << "Loading parameters: " << std::endl;
+     std::cout << "- port name: " << port_name << std::endl;

@@ -3,7 +3,7 @@
 Wall frame: x along the wall (forward), y to the left, origin at the robot start position.
     /sensors/velocity  (v, omega) from the wheel odometry twist      -> EKF prediction
     /sensors/pose      y and theta from a line fitted to the wall    -> EKF correction
-                       (x is not measured: variance 1e6, ROS for "unknown")
+                       (the wall EKF ignores the placeholder x field)
     /sensors/odometry  raw wheel odometry; its first message is the EKF start pose
 The EKF itself is the shared `ekf` node of estimation_core, as in turtlesim.
 """
@@ -72,6 +72,7 @@ class LimoSensors(Node):
         angles = scan.angle_min + np.arange(len(ranges)) * scan.angle_increment
         if self.scan_mirrored:
             angles = -angles
+        angles = wrap(angles)
         # Valid points in the side sector: 45..135 deg (left) or -135..-45 deg (right).
         side_angles = side * angles
         keep = (np.isfinite(ranges) & (ranges > scan.range_min) & (ranges < self.max_range)
@@ -115,9 +116,11 @@ class LimoSensors(Node):
         p = msg.pose.pose
         position = rotate(-self.frame_angle, [p.position.x - self.p0[0], p.position.y - self.p0[1]])
         theta = wrap(yaw_from_quaternion(p.orientation) - self.frame_angle)
-        self.odometry_pub.publish(odometry_message(
+        odometry = odometry_message(
             msg.header.stamp, 'base_link', [position[0], position[1], theta],
-            np.diag([0.0, 0.0, self.lidar_cov[1, 1]]), velocity, self.velocity_cov))
+            np.diag([0.0, 0.0, self.lidar_cov[1, 1]]), velocity, self.velocity_cov)
+        odometry.header.frame_id = 'wall'
+        self.odometry_pub.publish(odometry)
 
     def on_scan(self, scan):
         """LiDAR scan: publish the measured y and theta."""
@@ -140,7 +143,7 @@ class LimoSensors(Node):
         msg.pose.pose.position.y = self.side * (self.d0 - distance)
         # The wall is seen at `angle` from the robot, so the robot heading is -angle.
         set_yaw(msg.pose.pose.orientation, -angle)
-        # Covariance of (y, yaw); x gets 1e6 ("unknown"), so the EKF does not correct it.
+        # Covariance of (y, yaw). The wall EKF uses only these two components.
         msg.pose.covariance = covariance_6x6(self.lidar_cov, [POSE_2D[1], POSE_2D[2]])
         self.pose_pub.publish(msg)
 

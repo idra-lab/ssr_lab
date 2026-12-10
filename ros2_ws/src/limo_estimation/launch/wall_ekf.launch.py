@@ -3,9 +3,9 @@
 Motion (straight_line, open loop): parallel to the wall, s(t) = A sin(2 pi t / T), then stop.
 EKF state [x, y, theta] in the wall frame (x along the wall), unicycle with input (v, omega):
     x_k = x + v cos(theta) dt,   y_k = y + v sin(theta) dt,   theta_k = theta + omega dt
-Measurement from the LiDAR wall fit: z = [y, theta] (x sent with variance 1e6: not measured).
+Measurement from the LiDAR wall fit: z = [y, theta].
 Nodes: limo_sensors (LIMO -> /sensors/* topics) + the shared ekf node of estimation_core.
-x is not observable: its uncertainty grows.
+The wall provides no direct measurement of x.
 
 Run (robot parallel to a wall, 0.3-1.5 m away, free space +-A ahead and behind):
     ros2 launch limo_estimation wall_ekf.launch.py [pilot:=false] [plots:=false]
@@ -39,7 +39,7 @@ def generate_launch_description():
         Node(package="limo_estimation", executable="wall_plotter", name="wall_plotter",
              parameters=[config], sigterm_timeout="3600",
              condition=IfCondition(LaunchConfiguration("plots")), **common),
-        # Pilot, started after 5 s: the filter has found the wall before the robot moves.
+        # The pilot starts after a fixed delay, regardless of wall acquisition.
         TimerAction(period=5.0, actions=[
             Node(package="limo_estimation", executable="straight_line", name="straight_line",
                  parameters=[config], condition=IfCondition(LaunchConfiguration("pilot")), **common),

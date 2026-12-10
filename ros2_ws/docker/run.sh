@@ -9,7 +9,8 @@ set -e
 SRC="$(cd "$(dirname "$0")/../src" && pwd)"
 # Network setup scripts for the LIMOs (corso_ssr/utils), mounted at /tmp/utils.
 UTILS="$(cd "$(dirname "$0")/../../utils" && pwd)"
-# Allow the container to open windows on this display (turtlesim, matplotlib).
+# Allow the container to open windows on this display (turtlesim, matplotlib, rviz2).
+# rviz2 uses software OpenGL: the host NVIDIA driver is not available inside the container.
 xhost +local: >/dev/null 2>&1 || true
 COMMAND="${*:-bash}"
 # Interactive terminal only when there is one.
@@ -18,7 +19,7 @@ TTY=""
 exec docker run $TTY --rm \
     --net=host --ipc=host \
     --user "$(id -u):$(id -g)" -e HOME=/tmp \
-    -e DISPLAY="$DISPLAY" -v /tmp/.X11-unix:/tmp/.X11-unix \
+    -e DISPLAY="$DISPLAY" -v /tmp/.X11-unix:/tmp/.X11-unix -e QT_X11_NO_MITSHM=1 -e LIBGL_ALWAYS_SOFTWARE=1 \
     -e ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-0}" \
     -e ROS_AUTOMATIC_DISCOVERY_RANGE -e ROS_STATIC_PEERS \
     -v "$SRC":/tmp/ros2_ws/src \
