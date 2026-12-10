@@ -1,0 +1,815 @@
+---
+title: "ROS 2 Foundamentals and State Estimation"
+subtitle: "Lesson 4"
+lang: en
+format:
+  revealjs:
+    theme: default
+    slide-number: true
+    slide-level: 2
+    transition: slide
+    code-overflow: wrap
+    code-line-numbers: false
+    fontsize: 25px
+---
+
+# 1. ROS 2 Projects
+
+## What is a ROS 2 workspace?
+
+A [**workspace**]{style="color: #175ca4;"} is a directory where you develop and build ROS 2 packages. A [**package**]{style="color: #175ca4;"} groups related code and resources, such as node executables, launch files, and parameter files.
+
+```text
+ros2_ws/
+├── src/       # Source packages
+├── build/     # Intermediate build files
+├── install/   # Installed executables, resources, and setup scripts
+└── log/       # Build logs
+```
+
+You edit packages in `src/`. Building with `colcon` generates the other three directories.
+
+## Clone the course repository
+
+On your Ubuntu laptop, open a Bash terminal and install this basics dependencies for this lecture
+```bash
+sudo apt-get update
+sudo apt-get install git xterm 
+```
+
+
+Then clone the course repository
+```bash
+cd
+git clone https://github.com/idra-lab/ssr_lab.git
+cd ssr_lab/ros2_ws
+ls src
+```
+
+
+- `estimation_core` implements the filters.
+- `turtle_estimation` provides the turtlesim experiments.
+- `limo_estimation` runs estimation experiments on the real robot.
+
+## Install dependencies and build
+
+From `~/ssr_lab/ros2_ws`, with ROS 2 Jazzy and the course tools (`rosdep` and `colcon`) installed:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+colcon build --symlink-install
+source install/setup.bash
+ros2 pkg executables turtle_estimation
+```
+
+The ROS 2 installation is the **underlay**. The course workspace is the **overlay**. Sourcing its setup script makes the built packages available in the current shell. Source `~/ssr_lab/ros2_ws/install/setup.bash` in each new laptop terminal where you need the lab packages.
+
+## Run and inspect one node
+
+A [**node**]{style="color: #175ca4;"} is a running participant in the ROS 2 graph. An **executable** is the program you start to create it.
+
+```bash
+# ros2 run <package> <executable>
+ros2 run turtlesim turtlesim_node
+```
+
+
+In a second sourced terminal:
+
+```bash
+ros2 node list
+ros2 node info /turtlesim
+ros2 topic echo /turtle1/pose --once
+```
+
+You can move the turtle with your keyboard launching this comand in a third terminal:
+```bash
+ros2 run turtlesim turtle_teleop_key
+```
+
+Press **Ctrl+C** to kill the processes.
+
+## Start several nodes with a launch file
+
+A [**launch file**]{style="color: #175ca4;"} describes the processes that make up an experiment and configures them with parameters or arguments. This minimal Python example starts the simulator:
+
+```python
+from launch import LaunchDescription
+from launch_ros.actions import Node
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        Node(package='turtlesim', executable='turtlesim_node', output='screen'),
+        Node(package='turtlesim', executable='turtle_teleop_key', prefix='xterm -e'),
+    ])
+
+```
+
+Run an installed file with `ros2 launch <package> <launch_file>`. Add `--show-args` to see its available arguments. 
+
+For example, you can call this launch file with
+```bash
+# remeber to run source install/setup.bash in the ros2_ws directory
+ros2 launch turtle_estimation turtlesim_teleop.launch.py
+```
+
+**Ctrl+C** stops all nodes.
+
+
+# 2. Turtlesim and simulated sensors
+
+## Position and heading in turtlesim
+
+:::: {.columns}
+::: {.column width="55%"}
+
+![](images/lezione4/turtlesim-pose.png){width="100%" fig-alt="TurtleSim’s blue canvas annotated with the world axes, the turtle’s position, heading and forward direction"}
+
+:::
+::: {.column width="45%"}
+
+<!-- Start the simulator in one terminal.
+
+```bash
+ros2 run turtlesim turtlesim_node
+```
+
+In a second terminal, start keyboard teleoperation and use the arrow keys there. The node publishes velocity commands on `/turtle1/cmd_vel` by default.
+
+```bash
+ros2 run turtlesim turtle_teleop_key
+``` -->
+
+:::
+::::
+
+The dot marks the turtle’s position in the world frame. The arrow shows the direction of positive forward speed. A turn changes the heading and rotates that direction.
+
+## From simulator to filter
+
+![](images/lezione4/turtlesim-data-flow.png){width=95% fig-alt="The simulator sends true pose to the sensor model and plotter. Simulated wheel input and GPS fixes feed the filter, whose estimate goes to the plotter."}
+
+The sensor node starts from the true pose and creates noisy readings. The filter uses the readings to estimate the turtle’s motion. The plotter compares that estimate with the simulator’s true pose.
+
+## Turtlesim lab signals
+
+| Topic | What it provides |
+|---|---|
+| `/turtle1/pose` | Simulator ground truth for comparison |
+| `/sensors/velocity` | Noisy wheel-derived forward speed and yaw rate |
+| `/sensors/pose` | Noisy position and heading |
+| `/sensors/odometry` | Dead reckoning from the noisy wheel data |
+
+A **live plot** shows ground truth in blue, the pose measurements as orange dots, dead reckoning as a dashed yellow line, and the filter estimate in green.
+
+## What are we trying to estimate?
+
+Suppose the turtle's wheels report that it moved forward. We use that reading to [**predict**]{style="color: #175ca4;"} its new position. If the wheels overestimate the speed, that error carries over into the next prediction.
+
+A GPS fix gives another estimate of where the turtle is. It arrives less often and has noise of its own. We use it to [**correct**]{style="color: #175ca4;"} the prediction when it arrives.
+
+At every step we keep two quantities:
+
+- $\hat{\mathbf x}$ is our best [**estimate of the state**]{style="color: #175ca4;"}.
+- $P$ is the uncertainty of that estimate. For example, $\sqrt{P_{xx}}$ is the standard deviation of the estimated $x$ position.
+
+::: {style="font-size: 0.6em;"}
+Workspace code: `filters.py` stores the estimate in `self.x` and its covariance in `self.P`.
+:::
+
+## What does the covariance matrix $P$ tell us?
+
+$P$ describes the [**uncertainty**]{style="color: #175ca4;"} of the current estimate.
+
+$$
+P=\begin{bmatrix}
+\sigma_x^2 & P_{xy} & P_{x\theta}\\
+P_{xy} & \sigma_y^2 & P_{y\theta}\\
+P_{x\theta} & P_{y\theta} & \sigma_\theta^2
+\end{bmatrix}
+\qquad \text{for the pose } [x,y,\theta]^\top .
+$$
+
+- **Diagonal:** how uncertain each state variable is. If $P_{yy}=0.04\,\mathrm{m}^2$, the standard deviation of the lateral position is **20 cm**.
+- **Off-diagonal:** how errors are linked. If heading and lateral errors tend to occur together, a measurement of lateral position can also help correct heading.
+
+::: {style="font-size: 0.6em;"}
+Workspace code: `filters.py` stores the covariance in `self.P`.
+:::
+
+## How wheel readings move the unicycle
+
+The state is $[x,y,\theta]^\top$. During a short interval $\Delta t$, the robot travels approximately $v\Delta t$ in the direction it is facing and turns by $\omega\Delta t$.
+
+$$
+\begin{cases}
+\Delta x = v\,\Delta t\,\cos\theta,\\
+\Delta y = v\,\Delta t\,\sin\theta,\\
+\Delta\theta = \omega\,\Delta t.
+\end{cases}
+$$
+
+As we can notice, this model is [**not linear**]{style="color: #175ca4;"} due to sin and cos.
+
+::: {style="font-size: 0.6em;"}
+Workspace code: `UnicycleEKF.predict()` in `estimation_core/filters.py`.
+:::
+
+## What do the simulated sensors report?
+
+:::: {.columns}
+::: {.column width="49%"}
+[**Encoders.**]{style="color: #175ca4;"} The simulator adds noise to the wheel speeds. Their average drives forward motion and their difference drives turning.
+
+$$
+\begin{aligned}
+v &= \tfrac r2(\omega_R+\omega_L),\\
+\omega &= \tfrac rb(\omega_R-\omega_L).
+\end{aligned}
+$$
+
+$$
+\begin{bmatrix} v \\ \omega \end{bmatrix}
+= J \begin{bmatrix} \omega_R \\ \omega_L \end{bmatrix},
+\qquad
+J = \begin{bmatrix} r/2 & r/2 \\ r/b & -r/b \end{bmatrix}.
+$$
+
+$\omega_R$ and $\omega_L$ are the right and left wheel angular speeds. $r$ is the wheel radius and $b$ is the wheel separation.
+
+:::
+::: {.column width="51%"}
+[**Simulated position and heading.**]{style="color: #175ca4;"} At about 5 Hz, the model adds noise to $(x,y,\theta)$ and reports the measurement covariance.
+
+**On a real robot.** GPS estimates position from satellite signal travel times. A [**magnetometer**]{style="color: #175ca4;"} can estimate heading relative to magnetic north.
+:::
+::::
+
+::: {style="text-align: center;"}
+![](images/lezione4/gps-trilateration.svg){height=145px fig-alt="Simplified GPS trilateration in two dimensions. Three distance circles centred on satellites meet at the receiver."}
+:::
+
+::: {style="font-size: 0.6em; text-align: center;"}
+Figure by [Javiersanp, Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Trilateration-with-3-satellites.svg), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+:::
+
+::: {style="font-size: 0.6em;"}
+Workspace code: `read_encoders()`, `publish_velocity()` and `publish_gps()` in `turtle_estimation/sensors.py`.
+:::
+
+# 3. Using a Kalman filter to estimate the robot pose
+
+## From prediction to correction
+
+![](images/lezione4/kalman-predict-update.svg){width=90% fig-alt="Kalman filter prediction and update cycle showing the estimate and its uncertainty"}
+
+The model advances the previous estimate and its uncertainty. A new measurement then corrects both. In our experiment, wheel readings drive prediction and GPS fixes trigger correction.
+
+::: {style="font-size: 0.6em;"}
+Figure by [Petteri Aimonen, Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Basic_concept_of_Kalman_filtering.svg), [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+:::
+
+## KF prediction: move the estimate forward
+
+When a wheel reading arrives, the motion model predicts the next state.
+
+$$
+\hat{\mathbf x}^-_k = F_k\hat{\mathbf x}_{k-1} + G_k\mathbf u_k
+$$
+
+$F_k$ carries the previous corrected estimate $\hat{\mathbf x}_{k-1}$ forward. $G_k\mathbf u_k$ adds the motion from the measured input at step $k$. The filter also predicts the covariance $P_k^-$.
+
+**Example: Unicycle with fixed heading.** The heading $\theta_0$ is known and the encoders provide the forward speed $v_k$.
+
+:::: {.columns style="font-size: 0.8em;"}
+::: {.column width="40%"}
+**Scalar dynamics**
+
+$$
+\begin{cases}
+\hat x_k^- = \hat x_{k-1}+v_k\Delta t_k\cos\theta_0,\\
+\hat y_k^- = \hat y_{k-1}+v_k\Delta t_k\sin\theta_0,\\
+\hat v_{x,k}^- = v_k\cos\theta_0,\\
+\hat v_{y,k}^- = v_k\sin\theta_0.
+\end{cases}
+$$
+:::
+::: {.column width="60%"}
+**State, matrices and input**
+
+$$
+\hat{\mathbf x}_k =
+\begin{bmatrix}
+\hat x_k\\ \hat y_k\\ \hat v_{x,k}\\ \hat v_{y,k}
+\end{bmatrix},
+\quad
+F_k =
+\begin{bmatrix}
+1&0&0&0\\ 0&1&0&0\\ 0&0&0&0\\ 0&0&0&0
+\end{bmatrix},
+\quad
+G_k =
+\begin{bmatrix}
+\Delta t_k\cos\theta_0\\ \Delta t_k\sin\theta_0\\
+\cos\theta_0\\ \sin\theta_0
+\end{bmatrix},
+\quad \mathbf u_k = [v_k].
+$$
+:::
+::::
+
+::: {style="text-align: center; line-height: 0;"}
+![](images/lezione4/kf-fixed-heading.png){width=520px fig-alt="Displacement along the fixed heading theta zero, with horizontal cosine and vertical sine projections."}
+:::
+
+::: {style="font-size: 0.6em;"}
+Workspace code: `Estimator.on_velocity()` calls `predict()`.
+:::
+
+## KF correction: use the GPS fix
+
+Suppose the wheels predict **1.0 m** and GPS reports **1.4 m**. The difference is **0.4 m**.
+
+$$
+\text{corrected position}
+  =\text{prediction}+K\,(\text{GPS}-\text{prediction})
+$$
+
+If the two estimates have equal uncertainty, $K=0.5$ and the corrected position is **1.2 m**. A noisier GPS reading gets less weight.
+
+::: {style="font-size: 0.6em;"}
+Workspace code: `LinearKF.update()` passes the measured position to `correct()`.
+:::
+
+## KF example: the unicycle on a straight line
+
+The turtle faces along $+x$ throughout the run. The wheel speed tells us how far it moves along that line:
+
+$$
+x_{\rm next}=x+v\Delta t
+$$
+
+If it starts at $x=1.0$ m and drives forward at $0.4$ m/s for half a second, the prediction is **1.2 m**. A negative speed moves it backward along the same line. A GPS fix can then correct the position.
+
+::: {style="font-size: 0.6em;"}
+Workspace code: `LinearKF.predict_with_encoders()` uses the same idea for any fixed heading.
+:::
+
+## KF formulas: prediction
+
+$$
+\hat{\mathbf x}^-_k=F_k\hat{\mathbf x}^+_{k-1}+G_k\mathbf u_k,
+\qquad
+P^-_k=F_kP^+_{k-1}F_k^\top+Q_k.
+$$
+
+- $\hat{\mathbf x}$ is the state estimate and $P$ is its covariance. The superscripts $-$ and $+$ mean before and after a measurement correction. The introductory slide writes the previous corrected estimate without the $+$.
+- $F_k$ advances the state. With encoders, $G_k$ maps the measured input $\mathbf u_k$ into the state. In GPS-only mode, the constant-velocity prediction uses $F_k\hat{\mathbf x}^+_{k-1}$ alone.
+- Possible contributions to $Q_k$
+  - Wheel encoder noise
+  - Wheel slip
+  - Unmodeled acceleration
+
+*We compute $Q_k$ in the lab KF as follows:*
+
+- *With encoders:* $Q_k=\sigma_v^2G_kG_k^\top+\sigma_p^2\Delta t_k\,\operatorname{diag}(1,1,0,0)$. The first term propagates encoder speed variance. The second adds position uncertainty.
+- *GPS only:* $Q_k=\sigma_a^2B_kB_k^\top$, where $\sigma_a^2$ is the acceleration variance. On each axis, $B_k$ maps acceleration $a$ to position change $\tfrac12 a\Delta t_k^2$ and velocity change $a\Delta t_k$.
+
+::: {style="font-size: 0.6em;"}
+Workspace code: `LinearKF.predict()` in `estimation_core/filters.py`.
+:::
+
+## KF formulas: measurement correction
+
+::: {style="font-size: 0.8em;"}
+
+| Equation | What it represents and how it is used |
+|---|---|
+| $\boldsymbol\nu_k = \mathbf z_k-H_k\hat{\mathbf x}^-_k$ | [**Innovation**]{style="color: #175ca4;"} — compares the sensor reading with the predicted reading. |
+| $S_k = H_kP^-_kH_k^\top+R_k$ | **Innovation covariance** — combines predicted state uncertainty in measurement space with sensor noise $R_k$. |
+| $K_k = P^-_kH_k^\top S_k^{-1}$ | [**Kalman gain**]{style="color: #175ca4;"} — maps the innovation to a state correction, weighted by uncertainty. |
+| $\hat{\mathbf x}^+_k = \hat{\mathbf x}^-_k+K_k\boldsymbol\nu_k$ | **Corrected state** — adds the weighted innovation to the prediction. |
+| $A_k = I-K_kH_k$ | **Remaining prediction error** — $H_k$ maps the state error into measurement space, $K_k$ maps it back to a correction, and $I-K_kH_k$ subtracts that correction from the original error. |
+| $P^+_k = A_kP^-_kA_k^\top+K_kR_kK_k^\top$ | **Corrected covariance** — combines the remaining prior uncertainty with the sensor noise introduced by the correction. |
+
+:::
+
+::: {style="font-size: 0.6em;"}
+Workspace code: `LinearKF.update()` calls `correct()`, which uses this covariance update.
+:::
+
+## KF example: the GPS measurement matrix
+
+The [**measurement matrix**]{style="color: #175ca4;"} $H_k$ has four columns for the state $[x,y,v_x,v_y]^\top$ and two rows for the GPS readings $x$ and $y$.
+
+$$
+H_k = \begin{bmatrix}1&0&0&0\\0&1&0&0\end{bmatrix},
+\qquad
+H_k\hat{\mathbf x}^-_k = \begin{bmatrix}\hat x_k^-\\\hat y_k^-\end{bmatrix}.
+$$
+
+$H_kP_k^-$ selects the first two rows of $P_k^-$. Multiplying by $H_k^\top$ on the right selects the first two columns. Writing $p_{ab}$ for the covariance between state components $a$ and $b$ in $P_k^-$ gives
+
+$$
+H_kP_k^- =
+\begin{bmatrix}
+p_{xx} & p_{xy} & p_{xv_x} & p_{xv_y} \\
+p_{yx} & p_{yy} & p_{yv_x} & p_{yv_y}
+\end{bmatrix},
+\qquad
+H_kP_k^-H_k^\top =
+\begin{bmatrix}
+p_{xx} & p_{xy}\\
+p_{yx} & p_{yy}
+\end{bmatrix}.
+$$
+
+Adding GPS noise covariance $R_k$ to the $2\times2$ predicted position covariance gives $S_k$.
+
+<!-- ## KF worked example: predict from the wheels
+
+Consider only the position along the straight line. The previous estimate is $\hat x^+=1.0$ m with variance $P^+=0.025$ m².
+
+- Wheel speed $v=0.4$ m/s with variance $\sigma_v^2=0.04$ (m/s)².
+- Time step $\Delta t=0.5$ s and position noise $\sigma_p=0.10$ m/$\sqrt{\mathrm{s}}$.
+
+$$
+\begin{aligned}
+\hat x^- &= 1.0 + 0.4\cdot 0.5 = 1.2\ \mathrm{m},\\
+Q &= (0.5)^2\cdot 0.04 + (0.10)^2\cdot 0.5 = 0.015\ \mathrm{m}^2,\\
+P^- &= 0.025 + 0.015 = 0.040\ \mathrm{m}^2.
+\end{aligned}
+$$
+
+## KF worked example: correct with GPS
+
+GPS reports $z=1.6$ m with variance $R=0.120$ m². Here $H=1$ because GPS measures the position directly.
+
+$$
+\begin{aligned}
+\nu &= 1.6-1.2 = 0.4\ \mathrm{m}, & S &= 0.040 + 0.120 = 0.160\ \mathrm{m}^2,\\
+K &= 0.040/0.160 = 0.25, & \hat x^+ &= 1.2 + 0.25\cdot 0.4 = 1.3\ \mathrm{m},\\
+P^+ &= (1-0.25)^2\cdot 0.040 + 0.25^2\cdot 0.120 = 0.030\ \mathrm{m}^2.
+\end{aligned}
+$$
+
+GPS pulls the estimate **0.10 m** toward its reading. The position variance drops from **0.040 m²** to **0.030 m²**. -->
+
+
+## KF experiment: drive back and forth
+
+Call the `linear_dynamics` turtlesim launch file:
+```bash
+ros2 launch turtle_estimation linear_dynamics.launch.py
+```
+
+Run, wait and stop with **Ctrl+C**
+
+***Compare the position error curves against simulator ground truth.***
+
+::: {style="font-size: 0.6em;"}
+Workspace code: `linear_dynamics.launch.py` starts `straight_line`, `sensors`, `kf` and the plotting nodes.
+:::
+
+## KF output: straight-line motion
+
+![](images/lezione4/kf_trajectory.png){height=430px fig-alt="KF trajectory and position over time for the straight-line experiment"}
+
+Simulation with encoders + GPS. The left panel shows the xy trajectories. On the right, you can see how the estimate and wheel odometry track x and y over time.
+
+## KF output: position error
+
+![](images/lezione4/kf_error.png){height=345px fig-alt="KF position error, measured GPS error and odometry error with the two-sigma bound"}
+
+Encoders + GPS euclidean distance. Compare the green estimate error with wheel odometry and the raw GPS errors. The green band spans from $0$ to $2\sqrt{P_{xx}+P_{yy}}$, using the filter covariance $P$.
+
+# 4. The Extended Kalman filter for nonlinear dynamics
+
+## EKF: linearizing the dynamics
+
+The EKF uses the nonlinear model to predict the state and a [**local linear model**]{style="color: #175ca4;"} to propagate small errors. We then use the same Kalman filter formulas to correct the estimate with a measurement.
+
+::: {style="text-align: center;"}
+**Nonlinear dynamics**
+
+$$
+\begin{cases}
+\hat x_k^- = \hat x_{k-1}^+ + v_k\Delta t_k\cos\hat\theta,\\
+\hat y_k^- = \hat y_{k-1}^+ + v_k\Delta t_k\sin\hat\theta,\\
+\hat\theta_k^- = \hat\theta + \omega_k\Delta t_k.
+\end{cases}
+$$
+:::
+
+::: {style="font-size: 0.75em;"}
+The **state and input Jacobians** in $\delta\mathbf x_k^- \approx \mathbf F_k\,\delta\mathbf x_{k-1}^+ + \mathbf G_k\,\delta\mathbf u_k$ are evaluated at $\bigl(\hat{\mathbf x}_{k-1}^+,\mathbf u_k\bigr)$.
+
+$$
+\mathbf F_k=\frac{\partial f}{\partial\mathbf x}=\begin{bmatrix}
+1&0&-v_k\Delta t_k\sin\hat\theta\\
+0&1& v_k\Delta t_k\cos\hat\theta\\
+0&0&1
+\end{bmatrix},
+\qquad
+\mathbf G_k=\frac{\partial f}{\partial\mathbf u}=\begin{bmatrix}
+\Delta t_k\cos\hat\theta&0\\
+\Delta t_k\sin\hat\theta&0\\
+0&\Delta t_k
+\end{bmatrix},
+\qquad
+\delta\mathbf u_k=\begin{bmatrix}\delta v_k\\\delta\omega_k\end{bmatrix}.
+$$
+:::
+
+## Why the EKF linearizes
+
+:::: {.columns}
+::: {.column width="60%"}
+![](images/lezione4/ekf-robot-endpoints.png){width=100% fig-alt="Top-down view of a robot. With the same travel distance and different headings, possible end positions form a blue arc. A dashed orange line touches the arc at the predicted position."}
+:::
+::: {.column width="40%"}
+For this single prediction step, assume the robot **drives straight** ($\omega_k=0$) and travels a fixed distance $v_k\Delta t_k$. Each possible starting heading gives a different endpoint on the blue arc.
+
+The **dashed tangent** approximates the arc near the predicted endpoint. The EKF uses it to estimate how uncertainty in the starting heading translates into uncertainty in the final position.
+:::
+::::
+
+::: {style="font-size: 0.6em;"}
+[Welch and Bishop, *An Introduction to the Kalman Filter*, §2](https://www.cs.utexas.edu/~pstone/Courses/393Rfall15/readings/Welch%2BBishop-TR-95.pdf#page=8)
+:::
+
+## EKF formulas: nonlinear prediction
+
+$$
+\hat{\mathbf x}^-_k=f(\hat{\mathbf x}^+_{k-1},\mathbf u_k),
+\qquad
+P^-_k=F_kP^+_{k-1}F_k^\top+G_k\Sigma_{u,k}G_k^\top+Q_k.
+$$
+
+- $f$ is the nonlinear motion model. For the unicycle, $\mathbf x=[x,y,\theta]^\top$ and $\mathbf u=[v,\omega]^\top$.
+
+$$
+F_k=
+\left.\frac{\partial f}{\partial\mathbf x}\right|_{(\hat{\mathbf x}_{k-1}^+,\mathbf u_k)}
+=
+\begin{bmatrix}
+\frac{\partial f_x}{\partial x} & \frac{\partial f_x}{\partial y} & \frac{\partial f_x}{\partial\theta} \\
+\frac{\partial f_y}{\partial x} & \frac{\partial f_y}{\partial y} & \frac{\partial f_y}{\partial\theta} \\
+\frac{\partial f_\theta}{\partial x} & \frac{\partial f_\theta}{\partial y} & \frac{\partial f_\theta}{\partial\theta}
+\end{bmatrix}_{\!(\hat{\mathbf x}_{k-1}^+,\mathbf u_k)}
+=
+\begin{bmatrix}
+1 & 0 & -v_k\Delta t_k\sin\hat\theta_{k-1}^+ \\
+0 & 1 &  v_k\Delta t_k\cos\hat\theta_{k-1}^+ \\
+0 & 0 & 1
+\end{bmatrix}.
+$$
+
+- $G_k=\partial f/\partial\mathbf u$ is evaluated at the same state and input. It maps small input errors into pose errors.
+- $\Sigma_{u,k}$ is the covariance of the input $(v_k,\omega_k)$. In GPS-only mode the lab EKF uses a zero input and a configured input covariance. $Q_k$ covers additional model uncertainty.
+
+::: {style="font-size: 0.6em;"}
+Workspace code: `UnicycleEKF.predict()` in `estimation_core/filters.py`.
+:::
+
+## EKF formulas: nonlinear measurement correction
+
+$$
+\boldsymbol\nu_k=\mathbf z_k-h(\hat{\mathbf x}^-_k),
+\qquad
+H_k=\left.\frac{\partial h}{\partial\mathbf x}\right|_{\hat{\mathbf x}^-_k},
+\qquad
+\hat{\mathbf x}^+_k=\hat{\mathbf x}^-_k+K_k\boldsymbol\nu_k.
+$$
+
+- $h$ predicts what the sensor will measure. Its Jacobian $H_k$ maps small pose errors into measurement errors.
+- The EKF uses this $H_k$ in the same gain and covariance formulas as the KF.
+- In turtlesim, one simulated sensor reports the full pose $(x,y,\theta)$, like GPS for $(x,y)$ and a compass for $\theta$.
+
+$$
+h(\mathbf x)=\begin{bmatrix}x\\y\\\theta\end{bmatrix},
+\qquad
+H_k=\left.\frac{\partial h}{\partial\mathbf x}\right|_{\hat{\mathbf x}_k^-}
+=\begin{bmatrix}1&0&0\\0&1&0\\0&0&1\end{bmatrix},
+\qquad
+\boldsymbol\nu_k=\begin{bmatrix}
+x_{\mathrm{meas},k}-\hat x_k^-\\
+y_{\mathrm{meas},k}-\hat y_k^-\\
+\operatorname{wrap}(\theta_{\mathrm{meas},k}-\hat\theta_k^-)
+\end{bmatrix}.
+$$
+
+`wrap` gives the [**shortest angle**]{style="color: #175ca4;"} between the measured and predicted headings.
+
+::: {style="font-size: 0.6em;"}
+Workspace code: `UnicycleEKF.update()` uses `correct()` with the identity measurement matrix.
+:::
+
+## EKF example: range to a fixed landmark
+
+A sensor measures the distance to a landmark $L=[x_L,y_L]^\top$. The measurement model is nonlinear:
+
+$$
+h(\mathbf x)=\sqrt{(x-x_L)^2+(y-y_L)^2},
+\qquad \mathbf x=[x,y,\theta]^\top.
+$$
+
+The EKF predicts the range $\hat r_k=h(\hat{\mathbf x}_k^-)$ and uses the residual $\nu_k=z_k-\hat r_k$. For $\hat r_k>0$, the Jacobian is
+
+$$
+H_k=\left.\frac{\partial h}{\partial\mathbf x}\right|_{\hat{\mathbf x}_k^-}
+=\begin{bmatrix}
+\dfrac{\hat x_k^- - x_L}{\hat r_k} &
+\dfrac{\hat y_k^- - y_L}{\hat r_k} &
+0
+\end{bmatrix}.
+$$
+
+For $L=(0,0)$, the predicted position $(3,0)$ gives $H_k=[1,0,0]$, while $(0,3)$ gives $H_k=[0,1,0]$. The same predicted range gives a different Jacobian because the direction to the landmark changes.
+
+$H_k$ gives a local linear approximation $\delta z\approx H_k\,\delta\mathbf x$. The zero in the last column means heading has no direct effect on range.
+
+## EKF experiment: follow a trajectory with nonlinear dynamics
+
+Launch the `nonlinear_dynamics` turtlesim experiment:
+```bash
+ros2 launch turtle_estimation nonlinear_dynamics.launch.py
+```
+
+
+
+::: {style="font-size: 0.6em;"}
+Workspace code: `nonlinear_dynamics.launch.py` starts `figure_eight`, `sensors`, `ekf` and the plotting nodes. `Recorder.show_plots()` produces the summary.
+:::
+
+## EKF output: figure-eight motion
+
+![](images/lezione4/ekf_trajectory.png){height=430px fig-alt="EKF trajectory and position over time for the figure-eight experiment"}
+
+Simulation with encoders + GPS. The left panel shows the xy trajectories. On the right, compare how the estimate and wheel odometry track y and theta.
+
+## EKF output: position error
+
+![](images/lezione4/ekf_error.png){height=345px fig-alt="EKF position error, measured GPS error and odometry error with the two-sigma bound"}
+
+Encoders + GPS. The legend reports RMS position error against the simulator reference for this example run.
+
+## KF vs. EKF: measurement correction in our experiments
+
+::: {style="font-size: 0.75em;"}
+
+Both filters call the same correction function, `correct()`. The EKF column shows its formulas after substituting $H_k=I$, because the turtlesim pose measurement contains the full EKF state $[x,y,\theta]^\top$.
+
+| Quantity | KF: position measurement | EKF: pose measurement |
+|---|---|---|
+| Measurement matrix | $H_k=\begin{bmatrix}1&0&0&0\\0&1&0&0\end{bmatrix}$ | $H_k=\left.\dfrac{\partial h}{\partial\mathbf x}\right|_{\hat{\mathbf x}_k^-}=I$ |
+| Innovation $\boldsymbol\nu_k$ | $\mathbf z_k-H_k\hat{\mathbf x}_k^-$ | $\mathbf z_k-\hat{\mathbf x}_k^-$, with the heading difference wrapped |
+| Innovation covariance $S_k$ | $H_kP_k^-H_k^\top+R_k$ | $P_k^-+R_k$ |
+| Kalman gain $K_k$ | $P_k^-H_k^\top S_k^{-1}$ | $P_k^-S_k^{-1}$ |
+| Corrected state $\hat{\mathbf x}_k^+$ | $\hat{\mathbf x}_k^-+K_k\boldsymbol\nu_k$ | $\hat{\mathbf x}_k^-+K_k\boldsymbol\nu_k$ |
+| Error propagation $A_k$ | $I-K_kH_k$ | $I-K_k$ |
+| Corrected covariance $P_k^+$ | $A_kP_k^-A_k^\top+K_kR_kK_k^\top$ | $A_kP_k^-A_k^\top+K_kR_kK_k^\top$ |
+
+:::
+
+# 5. Using LIMOs
+
+## Connect to the LIMO
+
+Connect your laptop to the lab Wi-Fi and use the IP address assigned to your LIMO.
+
+```bash
+ssh agilex@LIMO_IP  # replace LIMO_IP with the robot's address
+```
+
+On the LIMO terminal, enter its robot number and your laptop's IP address when prompted and overwrite the configuration if asked:
+```bash
+source ~/setup.bash
+```
+Then launch the drivers as always:
+```bash
+ros2 launch limo_bringup limo_start.launch.py
+```
+
+Leave this SSH session running. Use the same robot number in the laptop setup so the ROS domain matches.
+
+## Check the connection from the laptop
+
+In a local Bash terminal, run the course network setup and enter your LIMO's number and IP address:
+
+```bash
+source ~/ssr_lab/utils/host/setup.sh # type number of LIMO and LIMO IP then overwrite the configuration if asked
+source ~/ssr_lab/ros2_ws/install/setup.sh
+ros2 topic list
+ros2 topic hz /scan
+```
+
+Check that `/scan` and `/odom` appear and publish data. Configure the ROS network and source the workspace again in any fresh terminal used for the robot.
+
+## Inspect the LiDAR in RViz2
+
+RViz2 displays live ROS data. The [**Fixed Frame**]{style="color: #175ca4;"} is the coordinate frame in which RViz draws the scene. TF links the incoming data frames to that frame.
+
+```bash
+rviz2
+```
+
+- Set **Fixed Frame** to the base frame of the robot, typically `base_link` .
+- Add a **TF** display to see the robot axes and the LiDAR frame. Check the kinematic chain
+- Add a **LaserScan** display on `/scan`. Use **Best Effort** reliability if the scanner uses sensor-data QoS.
+
+Look for a continuous line of scan points along a nearby straight wall. If the scan is missing, check that the fixed frame is connected to the laser frame through TF.
+
+## RViz2 to visualize what the robot sees
+
+![](images/lezione4/rviz2.png){height=450px fig-alt="RViz2 showing coloured LiDAR returns, TF axes, and a camera preview"}
+
+The coloured dots are LiDAR returns. Look for a line of points along the wall and check that **LaserScan** and **TF** both report **Status: Ok**.
+
+# 6. Wall-based EKF exercise
+
+## LIMO exercise: EKF beside a wall
+
+The EKF uses wheel odometry to predict motion and a [**LiDAR line fit**]{style="color: #175ca4;"} to correct the estimate. In the wall frame, the state is $[x,y,\theta]^\top$, with $x$ along the wall and $y$ perpendicular to it.
+
+- The scan measures lateral displacement $y$ and heading $\theta$ relative to the reference wall. The correction uses $H_k=\begin{bmatrix}0&1&0\\0&0&1\end{bmatrix}$.
+- The wall provides no direct measurement of $x$. The EKF can still adjust $x$ through its covariance with $y$ and $\theta$.
+- In turtlesim, pose fixes corrected $x$, $y$, and $\theta$. Here the wall provides two measurement components.
+
+## LIMO exercise: wall distance setup
+
+::: {style="text-align: center;"}
+![](images/lezione4/limo-wall-distance-setup.png){height=420px fig-alt="Illustration viewed from above of a LIMO robot parallel to a straight wall. Cyan LiDAR rays strike the wall. A yellow perpendicular line marks the wall distance."}
+:::
+
+The **cyan lines** show LiDAR returns used to fit the wall. The **yellow segment** shows the perpendicular distance from the LiDAR to the wall.
+
+## LIMO exercise: collect data
+
+### Automatic motion
+1. Position the robot parallel to a straight wall, on either side, approximately 0.3–1.5 m away. Start with the robot stationary and leave its travel path clear.
+2. Start the exercise on the laptop with the automatic pilot enabled:
+
+```bash
+ros2 launch limo_estimation wall_ekf.launch.py pilot:=true
+```
+
+Press **Ctrl+C** at the end of the run to see the plots.
+
+
+### Manual teleoperation
+Alternatively, you can start the exercise with the pilot disabled and **manually drive** the robot to acquire the wall:
+```bash
+ros2 launch limo_estimation wall_ekf.launch.py pilot:=false
+```
+and in another terminal
+```bash
+ros2 run teleop_twist_keyboard teleop_twist_keyboard
+```
+
+## LIMO output: wall EKF
+
+![](images/lezione4/limo_wall_ekf.png){height=430px fig-alt="Wall EKF plots of lateral offset in centimetres and heading in degrees"}
+
+Example generated from the real wheel odometry and LiDAR scans.
+
+## LIMO exercise: find the wall in a scan
+
+:::: {.columns style="font-size: 0.78em;"}
+::: {.column width="53%"}
+
+The node fits a line to the LiDAR points on the side of the robot using SVD.
+
+$$
+y = s(d_0-d)
+$$
+
+$d_0$ is the initial distance to the wall and $d$ is the current distance. $s=+1$ for a left wall and $s=-1$ for a right wall.
+
+:::
+::: {.column width="47%"}
+
+![](images/lezione4/limo-wall-fit.png){width="100%" fig-alt="Top view of the left LiDAR sector and fitted wall, with perpendicular distance d and wall angle alpha relative to robot forward."}
+
+:::
+::::
+
+## LIMO exercise: interpret the result
+
+- Compare wheel odometry and the EKF in the lateral position and heading plots. Record the RMS discrepancies against the LiDAR measurements. Those readings also feed the EKF, so this measures agreement with the sensor.
+- Which two components receive a wall correction? Inspect the covariance on `/ekf/odometry` to check how the estimate represents uncertainty.
+- Check that the side reported at startup matches the physical wall. Move closer and check the sign of the LiDAR $y$ against the convention above.
+- Sketch the extra wall orientation that would make motion along the first wall observable.
+
+## Further reading
+
+- [ROS 2 Jazzy workspace tutorial](https://docs.ros.org/en/jazzy/Tutorials/Beginner-Client-Libraries/Creating-A-Workspace/Creating-A-Workspace.html)
+- [ROS 2 Jazzy launch file tutorial](https://docs.ros.org/en/jazzy/Tutorials/Intermediate/Launch/Creating-Launch-Files.html)
+
+## What did we learn about state estimation?
+
+- **Why estimate the state?** The robot's true pose is uncertain. We combine a motion model and noisy sensor readings to estimate it and track its uncertainty.
+- **Kalman Filter (KF).** The standard KF predicts and corrects the state estimate using linear motion and measurement models.
+- **Extended Kalman Filter (EKF).** The LIMO's motion depends on its heading through sine and cosine. The EKF uses the nonlinear model to predict the pose and linearizes the model around the current estimate to propagate uncertainty.
+- **Localizing the LIMO with one wall.** Wheel odometry predicts the pose. A line fitted to the LiDAR scan provides the lateral offset and heading relative to the wall. The position along the wall (x-axis) is not observable so we can only rely on the wheel odometry so it will drift over time.
