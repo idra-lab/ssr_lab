@@ -34,6 +34,7 @@ class LimoSensors(Node):
         self.side = None
         # True if the LiDAR scan is clockwise (mirrored) instead of the ROS standard.
         self.scan_mirrored = self.declare_parameter('scan_mirrored', False).value
+        self.scan_yaw_offset = self.declare_parameter('scan_yaw_offset', 0.0).value
         # LiDAR points used for the wall: farther ones are ignored [m].
         self.max_range = self.declare_parameter('max_range', 3.0).value
         # Minimum number of points for a wall fit.
@@ -65,21 +66,21 @@ class LimoSensors(Node):
     def fit_wall(self, scan, side):
         """Fit a line to the LiDAR points on one side (side = +1 left, -1 right).
 
-        Returns (distance to the wall, angle of the wall in the LiDAR frame) or None.
+        Returns (distance to the wall, angle of the wall in the robot frame) or None.
         The LiDAR is a few cm ahead of the robot centre: ignored here.
         """
         ranges = np.array(scan.ranges)
         angles = scan.angle_min + np.arange(len(ranges)) * scan.angle_increment
         if self.scan_mirrored:
             angles = -angles
-        angles = wrap(angles)
+        angles = wrap(angles + self.scan_yaw_offset)
         # Valid points in the side sector: 45..135 deg (left) or -135..-45 deg (right).
         side_angles = side * angles
         keep = (np.isfinite(ranges) & (ranges > scan.range_min) & (ranges < self.max_range)
                 & (side_angles > math.radians(45)) & (side_angles < math.radians(135)))
         if np.count_nonzero(keep) < self.min_points:
             return None
-        # Points (x, y) in the LiDAR frame.
+        # Points with the LiDAR origin and robot-aligned axes.
         points = np.column_stack([ranges[keep] * np.cos(angles[keep]),
                                   ranges[keep] * np.sin(angles[keep])])
         # Best-fit line through the points: centre + main direction (SVD).

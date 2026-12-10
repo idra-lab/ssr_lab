@@ -48,6 +48,8 @@ the laptop. `wall_plotter.plot_file` also saves them as PNG. Parameters:
 at start, on the left or on the right (the nearest if both). On Ctrl+C, and at the end of the cycles, the pilot sends a zero
 velocity command.
 
-The LiDAR scan is assumed standard ROS (x forward, angles counter-clockwise). If
-the wall is found on the wrong side, or the LiDAR heading turns opposite to the
-odometry, set `scan_mirrored: true` in the config.
+The LiDAR scan is assumed standard ROS (x forward, angles counter-clockwise).
+Check that the node logs the physical side of the wall at startup. If the scan's
+positive x axis points backward, set `scan_yaw_offset: 3.141592653589793`. If
+the scan angles increase clockwise, set `scan_mirrored: true`. The node applies
+the mirror correction first, then the yaw offset.

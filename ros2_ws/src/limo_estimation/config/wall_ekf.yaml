@@ -3,6 +3,7 @@
 limo_sensors:
   ros__parameters:
     scan_mirrored: false      # true if the LiDAR scan is clockwise (mirrored)
+    scan_yaw_offset: 0.0      # [rad] rotation into base_link (pi if the scan x axis points backward)
     max_range: 3.0            # [m] LiDAR points farther than this are ignored
     min_points: 20            # minimum LiDAR points for a wall fit
     lidar_distance_std: 0.02  # [m] noise std of the LiDAR wall distance

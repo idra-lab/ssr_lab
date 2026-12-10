@@ -95,7 +95,7 @@ class WallPlotter(Node):
                   **STYLE['odometry'])
         ax_y.plot(est[:, 0], est[:, 2] * cm, label=f'EKF (RMS error {y_rms_est:.1f} cm)', **estimate)
         ax_y.set_ylabel('y [cm]')
-        ax_y.set_title('Lateral offset from the start (y, towards the wall): measured by the LiDAR')
+        ax_y.set_title('Lateral offset from the start (positive to the left)')
         ax_y.legend(fontsize=9, loc='upper left')
 
         # Panel 2: heading theta, measured by the LiDAR.
